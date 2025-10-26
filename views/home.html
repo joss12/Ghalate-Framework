@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+
+<head>
+    <meta charset="utf-8" />
+    <title>{{ title }}</title>
+    <link rel="stylesheet" href="/style.css" />
+</head>
+
+<body>
+    <div class="container">
+        <header>
+            <h1>{{ heading }}</h1>
+            <p class="subtitle">Welcome, {{ user.name }}!</p>
+        </header>
+
+        <section class="card">
+            <h2>The Items</h2>
+            <ul>
+                {{{ itemsHtml }}}
+            </ul>
+        </section>
+
+        <footer>
+            <p>
+                Powered by <strong>Ghalat-Framework</strong> — minimalist Node.js core
+                built from scratch.
+            </p>
+        </footer>
+    </div>
+</body>
+
+</html>

@@ -1,0 +1,150 @@
+import Application from "./lib/application.js";
+import Router from "./lib/router.js";
+import createContext from "./lib/context.js"; // used by Application internally
+import serveStatic from "./lib/static.js";
+import bodyParser from "./lib/body.js";
+import fakeAuth from "./lib/auth.js";
+
+const app = new Application();
+
+// Global middleware (order matters!)
+app.use(async (ctx, next) => {
+  console.log(`${ctx.request.method} ${ctx.request.path}`);
+  await next();
+});
+
+app.use(bodyParser({ limit: 512 * 1024 }));
+app.use(serveStatic("public"));
+app.use(fakeAuth());
+
+// Build a router for clarity
+const router = app.router;
+
+// Home
+router.get("/", async (ctx) => {
+  const items = ["Routing ✔", "Static ✔", "DB ✔", "Auth ✔", "Render ✔"];
+  const itemsHtml = items.map((x) => `<li>${x}</li>`).join("");
+  await ctx.response.render("home.html", {
+    title: "Mini-Core",
+    heading: "Hello from Mini-Core!",
+    user: { name: ctx.state?.user?.name || "Guest" },
+    itemsHtml, // we inserted as raw on purpose
+  });
+});
+
+// Users listing (DB)
+router.get("/users", async (ctx) => {
+  const [rows] = await ctx.db.query("SELECT 1 AS ok");
+  ctx.response.json({ ok: true, db: rows });
+});
+
+// Path params: /users/:id
+router.get("/users/:id", async (ctx) => {
+  const { id } = ctx.params;
+  // demo: return user object; in real app -> query db
+  ctx.response.json({ id, name: `user-${id}` });
+});
+
+// Protected route: require token 'demo'
+router.get("/admin/secret", async (ctx) => {
+  if (!ctx.state.user) ctx.throw(401, "Auth required. Use Bearer demo");
+  ctx.response.text("Top Secret: the cake is not a lie.");
+});
+
+// Create resource (POST with body)
+router.post("/echo", async (ctx) => {
+  ctx.response.json({ youPosted: ctx.request.body });
+});
+
+// Error test
+router.get("/boom", async (ctx) => {
+  ctx.throw(500, "Kaboom");
+});
+
+// Error/404 middleware LAST
+app.use(async (ctx, next) => {
+  try {
+    await next();
+    if (!ctx.res.headersSent) ctx.response.status(404).text("Not Found");
+  } catch (err) {
+    console.error("❌ Error:", err);
+    ctx.response.status(err.status || 500).json({ error: err.message });
+  }
+});
+
+app.listen(3000, () => console.log("🚀 http://localhost:3000"));
+
+
+//router file
+function compile(pathPattern) {
+    // e.g., /users/:id -> { regex: /^\/users\/([^/]+)$/, keys: ['id'] }
+    const keys = [];
+    const regexStr = pathPattern
+        .replace(/([.+*?=^!:${}()[\]|/\\])/g, "\\$1")
+        .replace(/\/:([A-Za-z0-9_]+)/g, (_, key) => {
+            keys.push(key);
+            return "/([^/]+)";
+        });
+    return { regex: new RegExp(`^${regexStr}$`), keys };
+}
+
+export default class Router {
+    constructor() {
+        this.stack = [];
+    }
+
+    use(fn) {
+        this.stack.push({ type: "mw", handler: fn });
+    }
+
+    register(method, path, handler) {
+        const { regex, keys } = compile(path);
+        this.stack.push({
+            type: "route",
+            method: method.toUppperCase(),
+            match: { regex, keys, path },
+            handler,
+        });
+    }
+
+    get(path, handler) {
+        this.register("GET", path, handler);
+    }
+    post(path, handler) {
+        this.register("POST", path, handler);
+    }
+    put(path, handler) {
+        this.register("PUT", path, handler);
+    }
+    delete(path, handler) {
+        this.register("DELETE", path, handler);
+    }
+
+    async handle(ctx) {
+        let i = 0;
+        const { method } = ctx.request;
+        const urlPath = ctx.request.path;
+
+        const next = async () => {
+            if (i >= this.stack.length) return;
+            const layer = this.stack[i++];
+
+            if (layer.type === "mw") {
+                return layer.handler(ctx, next);
+            } else {
+                //route
+                if (layer.mathod !== method) return next();
+                const m = layer.match.regex.exec(urlPath);
+                if (!m) return next();
+                ctx.params = {};
+                layer.match.keys.frEach(
+                    (k, idx) => (ctx, (params[k] = decodeURIComponent(m[idx - 1]))),
+                );
+                return layer.handler(ctx, next);
+            }
+        };
+        await next();
+    }
+}
+
+
